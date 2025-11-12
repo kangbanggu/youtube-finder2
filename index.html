@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>YouTube 벤치마킹 검색기</title>
+<style>
+  body { font-family: sans-serif; margin: 20px; background:#f9fafb; }
+  h1 { text-align:center; color:#333; }
+  .filters { display: grid; gap: 10px; max-width:600px; margin: 0 auto; background:white; padding:20px; border-radius:12px; box-shadow:0 2px 8px rgba(0,0,0,0.1);}
+  input, select, button { padding:10px; border-radius:8px; border:1px solid #ccc; font-size:14px;}
+  button { background:#2563eb; color:white; cursor:pointer; }
+  button:hover { background:#1e40af; }
+  .results { margin-top:30px; display:grid; gap:20px; max-width:800px; margin-left:auto; margin-right:auto;}
+  .card { background:white; padding:15px; border-radius:12px; box-shadow:0 2px 6px rgba(0,0,0,0.1);}
+  .thumb { width:100%; border-radius:8px; }
+  .stats { font-size:14px; color:#555;}
+  .highlight { font-weight:bold; color:#16a34a;}
+</style>
+</head>
+<body>
+  <h1>📊 유튜브 벤치마킹 검색기</h1>
+
+  <div class="filters">
+    <input id="keyword" placeholder="검색어 (예: 복지, 건강, 여행...)" />
+    <div>
+      <label>구독자 (최소~최대)</label><br/>
+      <input id="minSubs" type="number" placeholder="예: 1000" /> ~
+      <input id="maxSubs" type="number" placeholder="예: 100000" />
+    </div>
+    <div>
+      <label>조회수 (최소~최대)</label><br/>
+      <input id="minViews" type="number" placeholder="예: 1000" /> ~
+      <input id="maxViews" type="number" placeholder="예: 1000000" />
+    </div>
+    <div>
+      <label>업로드 시기</label><br/>
+      <select id="timeFilter">
+        <option value="">전체</option>
+        <option value="today">오늘</option>
+        <option value="week">최근 1주</option>
+        <option value="month">이번달</option>
+        <option value="3month">최근 3개월</option>
+        <option value="6month">최근 6개월</option>
+        <option value="year">올해</option>
+      </select>
+    </div>
+    <div>
+      <label>구분</label><br/>
+      <select id="typeFilter">
+        <option value="">전체</option>
+        <option value="video">일반 영상</option>
+        <option value="shorts">숏츠</option>
+        <option value="channel">채널</option>
+      </select>
+    </div>
+    <button onclick="searchVideos()">검색하기</button>
+  </div>
+
+  <div id="results" class="results"></div>
+
+<script>
+const apiKey = "AIzaSyBMA6UbKczjPJkqExjd4_evvq3nUz-Agi8";
+
+async function searchVideos() {
+  const keyword = document.getElementById("keyword").value.trim();
+  const minSubs = parseInt(document.getElementById("minSubs").value) || 0;
+  const maxSubs = parseInt(document.getElementById("maxSubs").value) || Infinity;
+  const minViews = parseInt(document.getElementById("minViews").value) || 0;
+  const maxViews = parseInt(document.getElementById("maxViews").value) || Infinity;
+  const timeFilter = document.getElementById("timeFilter").value;
+  const typeFilter = document.getElementById("typeFilter").value;
+  const results = document.getElementById("results");
+  results.innerHTML = "<p>🔎 검색 중입니다...</p>";
+
+  let publishedAfter = "";
+  const now = new Date();
+  switch(timeFilter){
+    case "today": now.setDate(now.getDate()-1); break;
+    case "week": now.setDate(now.getDate()-7); break;
+    case "month": now.setMonth(now.getMonth()-1); break;
+    case "3month": now.setMonth(now.getMonth()-3); break;
+    case "6month": now.setMonth(now.getMonth()-6); break;
+    case "year": now.setFullYear(now.getFullYear()-1); break;
+  }
+  if(timeFilter) publishedAfter = "&publishedAfter=" + now.toISOString();
+
+  const type = typeFilter === "shorts" ? "video" : typeFilter || "video";
+  const q = encodeURIComponent(keyword);
+  const url = `https://www.googleapis.com/youtube/v3/search?part=snippet&type=${type}&q=${q}&maxResults=10&key=${apiKey}${publishedAfter}`;
+
+  try {
+    const res = await fetch(url);
+    const data = await res.json();
+    if(!data.items){ results.innerHTML = "결과가 없습니다."; return; }
+
+    results.innerHTML = "";
+    for(const item of data.items){
+      const videoId = item.id.videoId || "";
+      const title = item.snippet.title;
+      const thumb = item.snippet.thumbnails.medium.url;
+      const channelId = item.snippet.channelId;
+
+      // 채널 정보 불러오기
+      const chRes = await fetch(`https://www.googleapis.com/youtube/v3/channels?part=statistics&id=${channelId}&key=${apiKey}`);
+      const chData = await chRes.json();
+      if(!chData.items || !chData.items[0]) continue;
+      const subs = parseInt(chData.items[0].statistics.subscriberCount || 0);
+      const views = parseInt(chData.items[0].statistics.viewCount || 0);
+      if(subs < minSubs || subs > maxSubs || views < minViews || views > maxViews) continue;
+      const ratio = subs ? (views / subs).toFixed(2) : 0;
+
+      const card = `
+        <div class="card">
+          <img src="${thumb}" class="thumb"/>
+          <h3>${title}</h3>
+          <div class="stats">
+            구독자: ${subs.toLocaleString()}명<br/>
+            누적조회수: ${views.toLocaleString()}회<br/>
+            효율: <span class="highlight">${ratio}</span>
+          </div>
+          <a href="https://www.youtube.com/watch?v=${videoId}" target="_blank">영상보기 ▶</a>
+        </div>`;
+      results.innerHTML += card;
+    }
+  } catch(e){
+    results.innerHTML = "❌ 오류가 발생했습니다. API 키나 요청 제한을 확인하세요.";
+  }
+}
+</script>
+</body>
+</html>
